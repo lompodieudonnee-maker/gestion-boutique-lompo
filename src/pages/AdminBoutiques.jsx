@@ -6,6 +6,7 @@ function AdminBoutiques({ onDeconnexion }) {
   const [boutiques, setBoutiques] = useState([])
   const [chargement, setChargement] = useState(true)
   const [dureeParBoutique, setDureeParBoutique] = useState({})
+  const [dateEnEdition, setDateEnEdition] = useState({}) // { [id]: 'AAAA-MM-JJ' }
 
   useEffect(() => {
     chargerBoutiques()
@@ -42,6 +43,43 @@ function AdminBoutiques({ onDeconnexion }) {
     chargerBoutiques()
   }
 
+  // Modifier à la main la date de fin d'essai ou d'abonnement d'une boutique
+  function ouvrirEditionDate(b) {
+    const fin = b.date_fin_essai ? new Date(b.date_fin_essai) : dateFinCouverture(b) || new Date()
+    const aaaa = fin.getFullYear()
+    const mm = String(fin.getMonth() + 1).padStart(2, '0')
+    const jj = String(fin.getDate()).padStart(2, '0')
+    setDateEnEdition({ ...dateEnEdition, [b.id]: `${aaaa}-${mm}-${jj}` })
+  }
+
+  function fermerEditionDate(id) {
+    const copie = { ...dateEnEdition }
+    delete copie[id]
+    setDateEnEdition(copie)
+  }
+
+  async function enregistrerDateFin(b) {
+    const valeur = dateEnEdition[b.id]
+    if (!valeur) return
+    // Fin de journée, pour que le client garde l'accès toute la journée choisie
+    const nouvelleFin = new Date(valeur + 'T23:59:00')
+    const enEssai = !!b.date_fin_essai
+    const quoi = enEssai ? "l'essai" : "l'abonnement"
+    if (!confirm(`Fixer la fin de ${quoi} de « ${b.nom} » au ${nouvelleFin.toLocaleDateString('fr-FR')} ?`)) return
+
+    const changement = enEssai
+      ? { date_fin_essai: nouvelleFin.toISOString() }
+      : { date_fin_abonnement: nouvelleFin.toISOString() }
+
+    const { error } = await supabase.from('boutiques').update(changement).eq('id', b.id)
+    if (error) {
+      alert('Erreur : ' + error.message)
+      return
+    }
+    fermerEditionDate(b.id)
+    chargerBoutiques()
+  }
+
   async function suspendreBoutique(id) {
     await supabase.from('boutiques').update({ statut: 'suspendue' }).eq('id', id)
     chargerBoutiques()
@@ -50,8 +88,20 @@ function AdminBoutiques({ onDeconnexion }) {
   async function marquerPaiementRecu(id) {
     const maintenant = new Date()
     const mois = dureeChoisie(id)
-    const finAbonnement = new Date(maintenant)
+    const boutique = boutiques.find((b) => b.id === id)
+
+    // Renouvellement en avance : on prolonge à partir de la fin actuelle,
+    // pour que le client ne perde aucun jour déjà payé.
+    const finActuelle = boutique ? dateFinCouverture(boutique) : null
+    const pointDeDepart = finActuelle && finActuelle > maintenant ? finActuelle : maintenant
+    const finAbonnement = new Date(pointDeDepart)
     finAbonnement.setMonth(finAbonnement.getMonth() + mois)
+
+    const confirmer = confirm(
+      `Enregistrer un paiement de ${mois} mois pour « ${boutique?.nom || 'cette boutique'} » ?\n\n` +
+        `Nouvelle fin d'abonnement : ${finAbonnement.toLocaleDateString('fr-FR')}`
+    )
+    if (!confirmer) return
 
     await supabase
       .from('boutiques')
@@ -228,6 +278,47 @@ function AdminBoutiques({ onDeconnexion }) {
                       📅 Couvert jusqu'au : {dateFinCouverture(b).toLocaleDateString('fr-FR')}
                     </div>
                   )}
+                  {(() => {
+                    const fin = b.date_fin_essai ? new Date(b.date_fin_essai) : dateFinCouverture(b)
+                    const j = joursRestants(fin)
+                    if (j === null || j < 0) return null
+                    return (
+                      <div style={{ fontSize: '13px', fontWeight: 700, color: j <= 3 ? '#9A5B0A' : '#2E7D32' }}>
+                        ⏳ {j} jour(s) restant(s) {b.date_fin_essai ? "d'essai" : "d'abonnement"}
+                      </div>
+                    )
+                  })()}
+                  {b.statut !== 'en_attente' && (b.date_fin_essai || dateFinCouverture(b)) && (
+                    dateEnEdition[b.id] !== undefined ? (
+                      <div style={{ display: 'flex', gap: '6px', alignItems: 'center', marginTop: '6px', flexWrap: 'wrap' }}>
+                        <input
+                          type="date"
+                          value={dateEnEdition[b.id]}
+                          onChange={(e) => setDateEnEdition({ ...dateEnEdition, [b.id]: e.target.value })}
+                          style={{ padding: '4px 6px', borderRadius: '6px', border: '1px solid #E6E0D6' }}
+                        />
+                        <button
+                          onClick={() => enregistrerDateFin(b)}
+                          style={{ padding: '4px 10px', borderRadius: '6px', border: 'none', backgroundColor: '#2E7D32', color: 'white', cursor: 'pointer' }}
+                        >
+                          Enregistrer
+                        </button>
+                        <button
+                          onClick={() => fermerEditionDate(b.id)}
+                          style={{ padding: '4px 10px', borderRadius: '6px', border: '1px solid #E6E0D6', background: 'white', cursor: 'pointer' }}
+                        >
+                          Annuler
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        onClick={() => ouvrirEditionDate(b)}
+                        style={{ marginTop: '6px', padding: '4px 10px', borderRadius: '6px', border: '1px solid #C9822A', background: 'white', color: '#C9822A', fontSize: '12px', cursor: 'pointer' }}
+                      >
+                        📅 Modifier la date de fin {b.date_fin_essai ? "d'essai" : "d'abonnement"}
+                      </button>
+                    )
+                  )}
                   {texte && (
                     <div
                       style={{
@@ -245,6 +336,7 @@ function AdminBoutiques({ onDeconnexion }) {
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                   <span style={stylePastille(b.statut)}>{b.statut}</span>
 
+                  <label style={{ fontSize: '12px', color: '#6B6357' }}>Durée à ajouter :</label>
                   <select
                     value={dureeChoisie(b.id)}
                     onChange={(e) =>
@@ -275,7 +367,7 @@ function AdminBoutiques({ onDeconnexion }) {
                       cursor: 'pointer',
                     }}
                   >
-                    💰 Marquer paiement reçu ({dureeChoisie(b.id)} mois)
+                    💰 Enregistrer un paiement (+{dureeChoisie(b.id)} mois)
                   </button>
 
                   {b.statut === 'en_attente' && (
