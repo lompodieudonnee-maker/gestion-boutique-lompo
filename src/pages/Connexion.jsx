@@ -108,7 +108,13 @@ function Connexion({ onConnexionReussie }) {
     setChargement(false)
 
     if (!boutique || boutique.statut === 'en_attente') {
-      setErreur('Compte en attente de validation')
+      setErreur("Votre compte est en attente d'activation. Contactez-nous sur WhatsApp pour l'activer.")
+      setPin('')
+      return
+    }
+
+    if (boutique.statut === 'suspendue') {
+      setErreur('Votre compte est suspendu. Contactez-nous pour le réactiver.')
       setPin('')
       return
     }
@@ -339,7 +345,7 @@ function Connexion({ onConnexionReussie }) {
       {erreur && (
         <div style={{ textAlign: 'center' }}>
           <p style={{ color: 'red' }}>{erreur}</p>
-          {erreur.includes('essai') && (
+          {(erreur.includes('essai') || erreur.includes('activation') || erreur.includes('suspendu')) && (
             <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', marginTop: '8px' }}>
               <a href="https://wa.me/22655006657" target="_blank" rel="noopener noreferrer" className="connexion-lien-whatsapp">
                 WhatsApp

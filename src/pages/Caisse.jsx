@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabaseClient'
 import { getBoutiqueId } from '../lib/boutique'
 import { genererRapportVentesPDF } from "../lib/exportRapportPDF"
 import { chargerTousLesMouvementsStock } from '../lib/stockMouvements'
+import { getStatutEssai, LIMITES_ESSAI, messageLimite } from '../lib/essai'
 
 function Caisse() {
   const employe = JSON.parse(localStorage.getItem('employeConnecte'))
@@ -294,6 +295,13 @@ function Caisse() {
   async function validerVenteInterne() {
     if (panier.length === 0) {
       alert('Le panier est vide.')
+      return
+    }
+
+    // --- Période d'essai : limite du nombre de ventes ---
+    const statutEssai = await getStatutEssai(boutiqueId)
+    if (statutEssai.enEssai && statutEssai.ventes >= LIMITES_ESSAI.ventes) {
+      alert(messageLimite('ventes'))
       return
     }
 

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { supabase } from '../lib/supabaseClient'
+import { lienWhatsApp } from '../lib/essai'
 
 function Inscription() {
   const [nomBoutique, setNomBoutique] = useState('')
@@ -106,9 +107,28 @@ function Inscription() {
       >
         <h1>✅ Inscription reçue !</h1>
         <p style={{ maxWidth: '400px', color: '#6B6357' }}>
-          Votre compte pour la boutique « {nomBoutique} » a bien été créé et est en attente de
-          validation. Nous vous contacterons bientôt au {telephone} pour activer votre accès.
+          Votre compte pour la boutique « {nomBoutique} » a bien été créé. Pour l'activer,
+          envoyez-nous un message sur WhatsApp : nous vous présentons l'application et ouvrons
+          votre essai gratuit.
         </p>
+        <a
+          href={lienWhatsApp(
+            `Bonjour, je viens de m'inscrire sur Stockia.\nBoutique : ${nomBoutique}\nNom : ${nomProprietaire}\nTéléphone : ${telephone}\nJe souhaite activer mon essai gratuit.`
+          )}
+          target="_blank"
+          rel="noopener noreferrer"
+          style={{
+            backgroundColor: '#25D366',
+            color: 'white',
+            fontWeight: 600,
+            padding: '0.8rem 1.6rem',
+            borderRadius: '8px',
+            textDecoration: 'none',
+            marginTop: '1rem',
+          }}
+        >
+          💬 Activer mon compte sur WhatsApp
+        </a>
         <a href="/" style={{ color: '#C9822A', fontWeight: 600, marginTop: '1rem' }}>
           Retour à la connexion
         </a>

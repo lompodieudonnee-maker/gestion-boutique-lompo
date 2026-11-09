@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { supabase } from '../lib/supabaseClient'
 import { getBoutiqueId } from '../lib/boutique'
 import { chargerTousLesMouvementsStock } from '../lib/stockMouvements'
+import { getStatutEssai, LIMITES_ESSAI, messageLimite } from '../lib/essai'
 import { QRCodeSVG } from "qrcode.react";
 import ScannerProduit from "../ScannerProduit";
 
@@ -82,6 +83,13 @@ function Produits() {
 
   async function ajouterProduit(e) {
     e.preventDefault()
+
+    // --- Période d'essai : limite du nombre de produits ---
+    const statutEssai = await getStatutEssai(boutiqueId)
+    if (statutEssai.enEssai && statutEssai.produits >= LIMITES_ESSAI.produits) {
+      alert(messageLimite('produits'))
+      return
+    }
 
         const codeFinal = codeProduit.trim() || genererCodeAuto()
 

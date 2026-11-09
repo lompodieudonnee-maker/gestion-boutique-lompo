@@ -18,6 +18,7 @@ import Connexion from './pages/Connexion'
 import Inscription from './pages/Inscription'
 import AdminBoutiques from './pages/AdminBoutiques'
 import PretsInterBoutiques from './pages/PretsInterBoutiques'
+import { estEnEssai, getStatutEssai, LIMITES_ESSAI, PAGES_BLOQUEES_ESSAI, lienWhatsApp } from './lib/essai'
 
 function App() {
   const [pageActive, setPageActive] = useState('tableauDeBord')
@@ -34,6 +35,7 @@ function App() {
   })
 
   const [boutiqueInfo, setBoutiqueInfo] = useState(null)
+  const [compteursEssai, setCompteursEssai] = useState(null)
 
   useEffect(() => {
     if (employeConnecte?.role === 'superadmin') {
@@ -76,6 +78,9 @@ function App() {
         .eq('id', employeConnecte.boutique_id)
         .single()
       if (data) setBoutiqueInfo(data)
+      if (estEnEssai(data)) {
+        setCompteursEssai(await getStatutEssai(employeConnecte.boutique_id))
+      }
     }
     chargerBoutiqueInfo()
   }, [employeConnecte])
@@ -178,6 +183,11 @@ function App() {
 
   const classeBouton = (page) => `app-sidebar-bouton${pageActive === page ? ' actif' : ''}`
 
+  // Essai limité : certaines pages sont fermées tant que la boutique n'a pas payé
+  const enEssai = !estSuperAdmin && estEnEssai(boutiqueInfo)
+  const pageBloquee = (page) => enEssai && PAGES_BLOQUEES_ESSAI.includes(page)
+  const cadenas = (page) => (pageBloquee(page) ? ' 🔒' : '')
+
   const elementsMenuComplet = [
     { page: 'tableauDeBord', icone: '📊', label: 'Tableau de bord' },
     { page: 'caisse', icone: '🛒', label: 'Caisse' },
@@ -245,7 +255,7 @@ function App() {
               onClick={() => allerA(item.page)}
             >
               <span>{item.icone}</span>
-              <span>{item.label}</span>
+              <span>{item.label}{cadenas(item.page)}</span>
             </button>
           ))}
           {(estProprietaire || estSuperAdmin) && (
@@ -265,7 +275,7 @@ function App() {
           {(estSuperAdmin || estProprietaire || employeConnecte.peut_gerer_prets) && (
             <button className={classeBouton('prets')} onClick={() => allerA('prets')}>
               <span>🔄</span>
-              <span>Prêts entre boutiques</span>
+              <span>Prêts entre boutiques{cadenas('prets')}</span>
             </button>
           )}
         </div>
@@ -280,7 +290,51 @@ function App() {
             </a>
           </div>
         )}
+        {enEssai && compteursEssai && (
+          <div className="alerte-abonnement" style={{ backgroundColor: '#FFF8EC' }}>
+            <span>
+              🎁 Essai gratuit : {compteursEssai.produits}/{LIMITES_ESSAI.produits} produits ·{' '}
+              {compteursEssai.ventes}/{LIMITES_ESSAI.ventes} ventes. Abonnez-vous pour tout débloquer.
+            </span>
+            <a
+              href={lienWhatsApp("Bonjour, je souhaite m'abonner à Stockia (3 000 FCFA/mois).")}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="alerte-abonnement-bouton"
+            >
+              S'abonner sur WhatsApp
+            </a>
+          </div>
+        )}
         <AlerteStock pageActive={pageActive} />
+        {pageBloquee(pageActive) ? (
+          <div style={{ maxWidth: '480px', margin: '60px auto', textAlign: 'center', padding: '20px' }}>
+            <div style={{ fontSize: '48px' }}>🔒</div>
+            <h2>Fonction réservée aux abonnés</h2>
+            <p style={{ color: '#6B6357' }}>
+              Cette partie de Stockia est disponible avec l'abonnement (3 000 FCFA/mois) :
+              inventaire, commandes, proformas, fournisseurs, dépenses et prêts entre boutiques.
+            </p>
+            <a
+              href={lienWhatsApp("Bonjour, je souhaite m'abonner à Stockia pour débloquer toutes les fonctions.")}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                display: 'inline-block',
+                marginTop: '12px',
+                backgroundColor: '#25D366',
+                color: 'white',
+                fontWeight: 600,
+                padding: '12px 24px',
+                borderRadius: '8px',
+                textDecoration: 'none',
+              }}
+            >
+              💬 M'abonner sur WhatsApp
+            </a>
+          </div>
+        ) : (
+        <>
         {pageActive === 'tableauDeBord' && <TableauDeBord setPageActive={setPageActive} />}
         {pageActive === 'caisse' && <Caisse />}
         {pageActive === 'produits' && <Produits />}
@@ -294,6 +348,8 @@ function App() {
         {pageActive === 'employes' && (estProprietaire || estSuperAdmin) && <GestionEmployes />}
         {pageActive === 'adminBoutiques' && estSuperAdmin && <AdminBoutiques />}
         {pageActive === 'prets' && (estSuperAdmin || estProprietaire || employeConnecte.peut_gerer_prets) && <PretsInterBoutiques />}
+        </>
+        )}
       </div>
     </div>
   )

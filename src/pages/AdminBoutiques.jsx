@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../lib/supabaseClient'
+import { DUREE_ESSAI_JOURS } from '../lib/essai'
 
 function AdminBoutiques({ onDeconnexion }) {
   const [boutiques, setBoutiques] = useState([])
@@ -27,7 +28,7 @@ function AdminBoutiques({ onDeconnexion }) {
   async function validerBoutique(id) {
     const maintenant = new Date()
     const fin = new Date()
-    fin.setDate(fin.getDate() + 14)
+    fin.setDate(fin.getDate() + DUREE_ESSAI_JOURS)
 
     await supabase
       .from('boutiques')
@@ -276,6 +277,24 @@ function AdminBoutiques({ onDeconnexion }) {
                   >
                     💰 Marquer paiement reçu ({dureeChoisie(b.id)} mois)
                   </button>
+
+                  {b.statut === 'en_attente' && (
+                    <a
+                      href={`https://wa.me/226${(b.telephone || '').replace(/\D/g, '').replace(/^226/, '')}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{
+                        padding: '8px 16px',
+                        borderRadius: '8px',
+                        border: '1px solid #2E7D32',
+                        color: '#2E7D32',
+                        fontWeight: 600,
+                        textDecoration: 'none',
+                      }}
+                    >
+                      💬 Contacter
+                    </a>
+                  )}
 
                   {b.statut === 'en_attente' && (
                     <button
