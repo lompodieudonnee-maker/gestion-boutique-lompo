@@ -18,6 +18,7 @@ import Connexion from './pages/Connexion'
 import Inscription from './pages/Inscription'
 import AdminBoutiques from './pages/AdminBoutiques'
 import PretsInterBoutiques from './pages/PretsInterBoutiques'
+import ComptesEmployes from './pages/ComptesEmployes'
 import { estEnEssai, getStatutEssai, LIMITES_ESSAI, PAGES_BLOQUEES_ESSAI, lienWhatsApp } from './lib/essai'
 
 function App() {
@@ -264,6 +265,12 @@ function App() {
               <span>Gestion Employés</span>
             </button>
           )}
+          {(estProprietaire || estSuperAdmin) && (
+            <button className={classeBouton('comptesEmployes')} onClick={() => allerA('comptesEmployes')}>
+              <span>🧾</span>
+              <span>Comptes des employés</span>
+            </button>
+          )}
 
           {estSuperAdmin && (
             <button className={classeBouton('adminBoutiques')} onClick={() => allerA('adminBoutiques')}>
@@ -346,6 +353,7 @@ function App() {
         {pageActive === 'fournisseurs' && <Fournisseurs />}
         {pageActive === 'depenses' && <Depenses />}
         {pageActive === 'employes' && (estProprietaire || estSuperAdmin) && <GestionEmployes />}
+        {pageActive === 'comptesEmployes' && (estProprietaire || estSuperAdmin) && <ComptesEmployes />}
         {pageActive === 'adminBoutiques' && estSuperAdmin && <AdminBoutiques />}
         {pageActive === 'prets' && (estSuperAdmin || estProprietaire || employeConnecte.peut_gerer_prets) && <PretsInterBoutiques />}
         </>
