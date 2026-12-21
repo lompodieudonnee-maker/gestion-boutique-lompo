@@ -5,6 +5,7 @@ import { getBoutiqueId } from '../lib/boutique'
 import { genererRapportVentesPDF } from "../lib/exportRapportPDF"
 import { chargerTousLesMouvementsStock } from '../lib/stockMouvements'
 import { getStatutEssai, LIMITES_ESSAI, messageLimite } from '../lib/essai'
+import HistoriqueVentesJour from './HistoriqueVentesJour'
 
 function Caisse() {
   const employe = JSON.parse(localStorage.getItem('employeConnecte'))
@@ -38,6 +39,9 @@ function Caisse() {
   // "Valider la vente" n'enregistre deux fois la même vente : le bouton est
   // désactivé dès le premier clic, jusqu'à la fin de l'enregistrement.
   const [enregistrementVenteEnCours, setEnregistrementVenteEnCours] = useState(false)
+
+  // Change après chaque vente validée, pour mettre à jour l'historique du jour en bas de page.
+  const [versionHistorique, setVersionHistorique] = useState(0)
 
   async function chargerProduits() {
     
@@ -432,6 +436,7 @@ function Caisse() {
     setAjoutNouveauClient(false)
     setNouveauNomClient('')
     setVenteReussie(true)
+    setVersionHistorique((v) => v + 1)
     chargerProduits()
     chargerClients()
 
@@ -837,6 +842,8 @@ function Caisse() {
           </button>
         </div>
       </div>
+      <HistoriqueVentesJour employe={employe} boutiqueId={boutiqueId} version={versionHistorique} />
+
       {scannerOuvert && (
   <ScannerProduit
     onScan={gererCodeScanne}
