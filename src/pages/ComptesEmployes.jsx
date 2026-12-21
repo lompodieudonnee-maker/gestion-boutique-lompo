@@ -20,6 +20,35 @@ const MOTIFS_AUTOMATIQUES = ['Vente n°', 'Réservation commande', 'Annulation',
 
 const MODES_MOBILE = ['Orange Money', 'Moov Money']
 
+// Lignes que le propriétaire remplit lors du compte : ce que l'employé remet ou justifie.
+// Leur somme donne le « total remis », comparé à l'argent attendu pour calculer l'écart.
+const LIGNES_REMISES = [
+  { cle: 'remis_especes', label: 'Argent liquide' },
+  { cle: 'remis_mobile_money', label: 'Orange Money / Moov Money' },
+  { cle: 'depenses', label: 'Dépenses' },
+  { cle: 'argent_boisson', label: 'Argent pour la boisson' },
+  { cle: 'argent_carnet', label: 'Argent pour le carnet' },
+]
+
+function saisieVide() {
+  const vide = { observation: '' }
+  LIGNES_REMISES.forEach((l) => { vide[l.cle] = '' })
+  return vide
+}
+
+function totalSaisie(valeurs) {
+  return LIGNES_REMISES.reduce((t, l) => t + (Number(valeurs[l.cle]) || 0), 0)
+}
+
+function estColonneAbsente(error) {
+  if (!error) return false
+  const texte = `${error.code || ''} ${error.message || ''}`
+  return texte.includes('PGRST204') || LIGNES_REMISES.some((l) => texte.includes(l.cle))
+}
+
+// Nombre de semaines affichées dans la grille de suivi (la semaine en cours comprise).
+const SEMAINES_GRILLE = 8
+
 function lundiDe(date) {
   const d = new Date(date)
   d.setHours(0, 0, 0, 0)
@@ -108,7 +137,9 @@ function ComptesEmployes() {
   const [comptesEnregistres, setComptesEnregistres] = useState({}) // employe_id -> ligne comptes_employes
   const [historique, setHistorique] = useState([])
   const [nomsEmployes, setNomsEmployes] = useState({})
-  const [saisies, setSaisies] = useState({}) // employe_id -> { montant, observation }
+  const [grille, setGrille] = useState(null) // { semaines: ['AAAA-MM-JJ', ...], lignes: [...], premiereSemaineSuivie }
+  const [saisies, setSaisies] = useState({}) // employe_id -> { remis_especes, ..., observation }
+  const [colonnesAbsentes, setColonnesAbsentes] = useState(false)
   const [enModification, setEnModification] = useState({})
   const [detailOuvert, setDetailOuvert] = useState({})
   const [envoiEnCours, setEnvoiEnCours] = useState(null)
@@ -129,7 +160,7 @@ function ComptesEmployes() {
 
     const { data: employesData, error: erreurEmployes } = await supabase
       .from('employes')
-      .select('id, nom, role')
+      .select('id, nom, role, created_at')
       .eq('boutique_id', boutiqueId)
       .order('created_at', { ascending: true })
 
@@ -271,10 +302,13 @@ function ComptesEmployes() {
       }
       setComptesEnregistres({})
       setHistorique([])
+      setGrille(null)
       setChargement(false)
       return
     }
     setTableAbsente(false)
+
+    await chargerGrille(employesData || [], noms)
 
     const parId = {}
     ;(enregistres || []).forEach((c) => { parId[c.employe_id] = c })
@@ -295,6 +329,62 @@ function ComptesEmployes() {
     setChargement(false)
   }
 
+  // Grille de suivi : une case par employé et par semaine, sur les dernières semaines.
+  async function chargerGrille(employesData, noms) {
+    const semaines = []
+    for (let i = SEMAINES_GRILLE - 1; i >= 0; i--) {
+      semaines.push(dateISOlocale(ajouterJours(lundiCourant, -7 * i)))
+    }
+
+    const { data: faits } = await supabase
+      .from('comptes_employes')
+      .select('id, employe_id, semaine_debut, ecart')
+      .eq('boutique_id', boutiqueId)
+      .gte('semaine_debut', semaines[0])
+
+    // Première semaine où un compte a été fait dans cette boutique : avant elle, une semaine
+    // sans compte n'est pas « oubliée » (le suivi n'existait pas encore).
+    const { data: premier } = await supabase
+      .from('comptes_employes')
+      .select('semaine_debut')
+      .eq('boutique_id', boutiqueId)
+      .order('semaine_debut', { ascending: true })
+      .limit(1)
+    const premiereSemaineSuivie = premier && premier.length > 0 ? premier[0].semaine_debut : null
+
+    const parCle = {}
+    ;(faits || []).forEach((c) => { parCle[`${c.employe_id}|${c.semaine_debut}`] = c })
+
+    const idsAvecCompte = new Set((faits || []).map((c) => c.employe_id))
+    const lignes = employesData
+      .filter((e) => e.role === 'employe' || idsAvecCompte.has(e.id))
+      .map((e) => ({
+        id: e.id,
+        nom: noms[e.id] || e.nom || '—',
+        // Semaine d'arrivée de l'employé : avant elle, pas de case à remplir.
+        semaineArrivee: e.created_at ? dateISOlocale(lundiDe(new Date(e.created_at))) : null,
+      }))
+
+    setGrille({ semaines, lignes, parCle, premiereSemaineSuivie })
+  }
+
+  function etatCase(ligne, semaine) {
+    const fait = grille.parCle[`${ligne.id}|${semaine}`]
+    if (fait) return { etat: 'fait', ecart: Number(fait.ecart || 0) }
+    const texteCourant = dateISOlocale(lundiCourant)
+    if (semaine >= texteCourant) return { etat: 'en_cours' }
+    if (ligne.semaineArrivee && semaine < ligne.semaineArrivee) return { etat: 'aucun' }
+    const derniereTerminee = dateISOlocale(ajouterJours(lundiCourant, -7))
+    if (semaine === derniereTerminee) return { etat: 'a_faire' }
+    if (grille.premiereSemaineSuivie && semaine >= grille.premiereSemaineSuivie) return { etat: 'oublie' }
+    return { etat: 'aucun' }
+  }
+
+  function ouvrirSemaine(semaine) {
+    setLundiChoisi(dateDepuisISO(semaine))
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
   useEffect(() => {
     // Recharge quand on change de semaine (même façon de faire que les autres pages).
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -309,7 +399,7 @@ function ComptesEmployes() {
   }
 
   function saisie(employeId) {
-    return saisies[employeId] || { montant: '', observation: '' }
+    return saisies[employeId] || saisieVide()
   }
 
   function modifierSaisie(employeId, champ, valeur) {
@@ -319,18 +409,38 @@ function ComptesEmployes() {
   function commencerModification(compte, enregistre) {
     setSaisies({
       ...saisies,
-      [compte.employeId]: { montant: String(Math.round(Number(enregistre.montant_remis || 0))), observation: enregistre.observation || '' },
+      [compte.employeId]: (() => {
+        const valeurs = saisieVide()
+        LIGNES_REMISES.forEach((l) => {
+          const v = Number(enregistre[l.cle] || 0)
+          valeurs[l.cle] = v ? String(Math.round(v)) : ''
+        })
+        // Compte validé avant le détail par ligne : on met l'ancien montant remis en argent liquide.
+        if (totalSaisie(valeurs) === 0 && Number(enregistre.montant_remis || 0) > 0) {
+          valeurs.remis_especes = String(Math.round(Number(enregistre.montant_remis)))
+        }
+        valeurs.observation = enregistre.observation || ''
+        return valeurs
+      })(),
     })
     setEnModification({ ...enModification, [compte.employeId]: true })
   }
 
   async function validerCompte(compte) {
-    const { montant, observation } = saisie(compte.employeId)
-    if (montant === '' || Number.isNaN(Number(montant)) || Number(montant) < 0) {
-      alert('Entrez le montant remis par ' + compte.nom + ' (0 si rien n\'a été remis).')
+    const valeurs = saisie(compte.employeId)
+    const observation = valeurs.observation || ''
+    const lignesRemplies = LIGNES_REMISES.filter((l) => valeurs[l.cle] !== '')
+    if (lignesRemplies.length === 0) {
+      alert('Remplissez au moins une ligne (argent liquide, Orange Money, dépenses...) pour ' + compte.nom + '. Mettez 0 si rien n\'a été remis.')
       return
     }
-    const remis = Number(montant)
+    if (LIGNES_REMISES.some((l) => valeurs[l.cle] !== '' && (Number.isNaN(Number(valeurs[l.cle])) || Number(valeurs[l.cle]) < 0))) {
+      alert('Un des montants n\'est pas valide. Entrez des nombres positifs.')
+      return
+    }
+    const remis = totalSaisie(valeurs)
+    const detail = {}
+    LIGNES_REMISES.forEach((l) => { detail[l.cle] = Number(valeurs[l.cle]) || 0 })
     const ecart = remis - compte.attendu
     const message = ecart === 0
       ? `Valider le compte de ${compte.nom} : ${fcfa(remis)} remis, aucun écart ?`
@@ -353,6 +463,7 @@ function ComptesEmployes() {
           versements_credit: compte.versements,
           total_attendu: compte.attendu,
           montant_remis: remis,
+          ...detail,
           ecart,
           observation: observation.trim() || null,
           fait_par_employe_id: employeConnecte?.role === 'superadmin' ? null : employeConnecte?.id ?? null,
@@ -364,7 +475,10 @@ function ComptesEmployes() {
     setEnvoiEnCours(null)
 
     if (error) {
-      if (estTableAbsente(error)) {
+      if (estColonneAbsente(error)) {
+        setColonnesAbsentes(true)
+        alert("Le compte n'a pas été enregistré : les nouvelles lignes n'existent pas encore dans la base. Voir le message en haut de la page.")
+      } else if (estTableAbsente(error)) {
         setTableAbsente(true)
         alert("Le compte n'a pas été enregistré : le tableau des comptes n'existe pas encore dans la base. Voir le message en haut de la page.")
       } else {
@@ -390,6 +504,94 @@ function ComptesEmployes() {
       <p style={{ color: '#6B6357', marginTop: 0 }}>
         Le compte de chaque employé, semaine par semaine (du lundi au dimanche). Il se fait le lundi suivant.
       </p>
+
+      {!tableAbsente && grille && grille.lignes.length > 0 && (
+        <div className="carte" style={styleCarte}>
+          <h2 style={{ margin: '0 0 4px', fontSize: '18px' }}>Suivi des comptes</h2>
+          <p style={{ color: '#6B6357', marginTop: 0, fontSize: '14px' }}>
+            Une case par employé et par semaine. Touchez une case pour ouvrir le compte de cette semaine.
+          </p>
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ borderCollapse: 'collapse', fontSize: '13px', minWidth: '100%' }}>
+              <thead>
+                <tr style={{ backgroundColor: '#EEF2F8', color: '#1F4E78' }}>
+                  <th style={{ textAlign: 'left', padding: '8px', position: 'sticky', left: 0, backgroundColor: '#EEF2F8' }}>Employé</th>
+                  {grille.semaines.map((sem) => (
+                    <th
+                      key={sem}
+                      style={{
+                        padding: '8px 4px',
+                        whiteSpace: 'nowrap',
+                        fontWeight: sem === texteLundi ? 800 : 600,
+                        textDecoration: sem === texteLundi ? 'underline' : 'none',
+                      }}
+                    >
+                      {libelleCourtSemaine(sem)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {grille.lignes.map((ligne) => (
+                  <tr key={ligne.id} style={{ borderBottom: '1px solid #E2DBCF' }}>
+                    <td style={{ padding: '8px', fontWeight: 600, whiteSpace: 'nowrap', position: 'sticky', left: 0, backgroundColor: 'white' }}>{ligne.nom}</td>
+                    {grille.semaines.map((sem) => {
+                      const { etat, ecart } = etatCase(ligne, sem)
+                      const styles = {
+                        fait: { backgroundColor: '#1E7B45', color: 'white', border: '2px solid #1E7B45' },
+                        a_faire: { backgroundColor: 'white', color: '#D9822B', border: '3px solid #D9822B' },
+                        oublie: { backgroundColor: '#FDECEA', color: '#C0392B', border: '2px solid #C0392B' },
+                        en_cours: { backgroundColor: '#F3F1EC', color: '#9A9286', border: '2px solid #E2DBCF' },
+                        aucun: { backgroundColor: 'transparent', color: '#B8B0A3', border: '2px dashed #E2DBCF' },
+                      }[etat]
+                      const symbole = { fait: '✔', a_faire: '', oublie: '!', en_cours: '', aucun: '–' }[etat]
+                      const titre = {
+                        fait: Math.round(ecart) === 0 ? 'Compte fait, aucun écart' : `Compte fait, écart ${ecartTexte(ecart)}`,
+                        a_faire: 'Compte à faire',
+                        oublie: 'Compte pas fait pour cette semaine',
+                        en_cours: 'Semaine en cours',
+                        aucun: 'Pas de compte pour cette semaine',
+                      }[etat]
+                      return (
+                        <td key={sem} style={{ textAlign: 'center', padding: '6px 4px' }}>
+                          <button
+                            onClick={() => ouvrirSemaine(sem)}
+                            title={titre}
+                            aria-label={`${ligne.nom}, semaine ${libelleCourtSemaine(sem)} : ${titre}`}
+                            style={{
+                              ...styles,
+                              width: '32px',
+                              height: '32px',
+                              borderRadius: '6px',
+                              fontWeight: 700,
+                              fontSize: '16px',
+                              cursor: 'pointer',
+                              padding: 0,
+                              position: 'relative',
+                            }}
+                          >
+                            {symbole}
+                            {etat === 'fait' && Math.round(ecart) < 0 && (
+                              <span style={{ position: 'absolute', top: '-5px', right: '-5px', width: '11px', height: '11px', borderRadius: '50%', backgroundColor: '#C0392B', border: '2px solid white' }} />
+                            )}
+                          </button>
+                        </td>
+                      )
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 18px', marginTop: '10px', fontSize: '13px', color: '#6B6357' }}>
+            <span><span style={{ display: 'inline-block', width: '12px', height: '12px', borderRadius: '3px', backgroundColor: '#1E7B45', marginRight: '6px' }} />Compte fait</span>
+            <span><span style={{ display: 'inline-block', width: '12px', height: '12px', borderRadius: '50%', backgroundColor: '#C0392B', marginRight: '6px' }} />Fait, avec un manquant</span>
+            <span><span style={{ display: 'inline-block', width: '10px', height: '10px', border: '2px solid #D9822B', borderRadius: '3px', marginRight: '6px' }} />À faire</span>
+            <span><span style={{ display: 'inline-block', width: '10px', height: '10px', border: '2px solid #C0392B', backgroundColor: '#FDECEA', borderRadius: '3px', marginRight: '6px' }} />Pas fait</span>
+            <span><span style={{ display: 'inline-block', width: '10px', height: '10px', border: '2px solid #E2DBCF', backgroundColor: '#F3F1EC', borderRadius: '3px', marginRight: '6px' }} />Semaine en cours</span>
+          </div>
+        </div>
+      )}
 
       <div className="carte" style={{ ...styleCarte, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
         <button style={styleBoutonSemaine} onClick={() => changerSemaine(-1)} aria-label="Semaine précédente">◀</button>
@@ -421,6 +623,16 @@ function ComptesEmployes() {
         </div>
       )}
 
+      {colonnesAbsentes && !tableAbsente && (
+        <div className="carte" style={{ ...styleCarte, backgroundColor: '#FFF8EC', borderColor: '#F0D9B5' }}>
+          <strong>Il reste une étape à faire dans Supabase.</strong>
+          <p style={{ margin: '6px 0 0', color: '#6B6357' }}>
+            Les nouvelles lignes (argent liquide, Orange Money, dépenses, boisson, carnet) ne peuvent pas encore être enregistrées.
+            Exécutez le script ajout-lignes-comptes-employes.sql dans le SQL Editor de Supabase, puis rechargez la page.
+          </p>
+        </div>
+      )}
+
       {erreur && <p style={{ color: '#C0392B' }}>{erreur}</p>}
 
       {chargement ? (
@@ -433,9 +645,9 @@ function ComptesEmployes() {
           const modifie = !!enModification[compte.employeId]
           const afficherFormulaire = semaineTerminee && (!enregistre || modifie)
           const valeurSaisie = saisie(compte.employeId)
-          const ecartProvisoire = valeurSaisie.montant !== '' && !Number.isNaN(Number(valeurSaisie.montant))
-            ? Number(valeurSaisie.montant) - compte.attendu
-            : null
+          const auMoinsUneLigne = LIGNES_REMISES.some((l) => valeurSaisie[l.cle] !== '')
+          const totalRemisProvisoire = totalSaisie(valeurSaisie)
+          const ecartProvisoire = auMoinsUneLigne ? totalRemisProvisoire - compte.attendu : null
 
           return (
             <div
@@ -465,7 +677,12 @@ function ComptesEmployes() {
                 <div style={{ marginTop: '10px' }}>
                   <div style={styleLigne}><span>Total des ventes ({enregistre.nombre_ventes} ventes)</span><strong>{fcfa(enregistre.total_ventes)}</strong></div>
                   <div style={styleLigne}><span style={{ color: '#6B6357' }}>Argent attendu</span><strong>{fcfa(enregistre.total_attendu)}</strong></div>
-                  <div style={styleLigne}><span style={{ color: '#6B6357' }}>Montant remis</span><strong>{fcfa(enregistre.montant_remis)}</strong></div>
+                  <div style={styleLigne}><span style={{ color: '#6B6357' }}>Total remis</span><strong>{fcfa(enregistre.montant_remis)}</strong></div>
+                  {LIGNES_REMISES.filter((l) => Number(enregistre[l.cle] || 0) > 0).map((l) => (
+                    <div key={l.cle} style={{ ...styleLigne, paddingLeft: '16px', color: '#6B6357', fontSize: '14px' }}>
+                      <span>dont {l.label}</span><span>{fcfa(enregistre[l.cle])}</span>
+                    </div>
+                  ))}
                   <div style={styleLigne}>
                     <span>Écart</span>
                     <strong style={{ color: couleurEcart(enregistre.ecart) }}>
@@ -506,18 +723,25 @@ function ComptesEmployes() {
 
                   {afficherFormulaire && (
                     <>
-                      <div style={{ ...styleLigne, alignItems: 'center', marginTop: '6px' }}>
-                        <label htmlFor={`remis-${compte.employeId}`}>Montant remis par {compte.nom}</label>
-                        <input
-                          id={`remis-${compte.employeId}`}
-                          type="number"
-                          inputMode="numeric"
-                          min="0"
-                          value={valeurSaisie.montant}
-                          onChange={(e) => modifierSaisie(compte.employeId, 'montant', e.target.value)}
-                          placeholder="0"
-                          style={{ ...styleChamp, width: '160px', textAlign: 'right' }}
-                        />
+                      <div style={{ ...styleSousTitre, marginTop: '16px' }}>CE QUE {compte.nom.toUpperCase()} REMET</div>
+                      {LIGNES_REMISES.map((l) => (
+                        <div key={l.cle} style={{ ...styleLigne, alignItems: 'center', marginTop: '4px' }}>
+                          <label htmlFor={`${l.cle}-${compte.employeId}`}>{l.label}</label>
+                          <input
+                            id={`${l.cle}-${compte.employeId}`}
+                            type="number"
+                            inputMode="numeric"
+                            min="0"
+                            value={valeurSaisie[l.cle]}
+                            onChange={(e) => modifierSaisie(compte.employeId, l.cle, e.target.value)}
+                            placeholder="0"
+                            style={{ ...styleChamp, width: '150px', textAlign: 'right' }}
+                          />
+                        </div>
+                      ))}
+                      <div style={{ ...styleLigne, marginTop: '8px', borderTop: '1px solid #E2DBCF', paddingTop: '8px' }}>
+                        <span style={{ fontWeight: 600 }}>Total remis</span>
+                        <strong>{fcfa(totalRemisProvisoire)}</strong>
                       </div>
                       {ecartProvisoire !== null && (
                         <div
