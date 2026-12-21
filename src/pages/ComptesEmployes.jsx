@@ -20,6 +20,9 @@ const MOTIFS_AUTOMATIQUES = ['Vente n°', 'Réservation commande', 'Annulation',
 
 const MODES_MOBILE = ['Orange Money', 'Moov Money']
 
+// Nombre de semaines affichées dans la grille de suivi (la semaine en cours comprise).
+const SEMAINES_GRILLE = 8
+
 function lundiDe(date) {
   const d = new Date(date)
   d.setHours(0, 0, 0, 0)
@@ -108,6 +111,7 @@ function ComptesEmployes() {
   const [comptesEnregistres, setComptesEnregistres] = useState({}) // employe_id -> ligne comptes_employes
   const [historique, setHistorique] = useState([])
   const [nomsEmployes, setNomsEmployes] = useState({})
+  const [grille, setGrille] = useState(null) // { semaines: ['AAAA-MM-JJ', ...], lignes: [...], premiereSemaineSuivie }
   const [saisies, setSaisies] = useState({}) // employe_id -> { montant, observation }
   const [enModification, setEnModification] = useState({})
   const [detailOuvert, setDetailOuvert] = useState({})
@@ -129,7 +133,7 @@ function ComptesEmployes() {
 
     const { data: employesData, error: erreurEmployes } = await supabase
       .from('employes')
-      .select('id, nom, role')
+      .select('id, nom, role, created_at')
       .eq('boutique_id', boutiqueId)
       .order('created_at', { ascending: true })
 
@@ -271,10 +275,13 @@ function ComptesEmployes() {
       }
       setComptesEnregistres({})
       setHistorique([])
+      setGrille(null)
       setChargement(false)
       return
     }
     setTableAbsente(false)
+
+    await chargerGrille(employesData || [], noms)
 
     const parId = {}
     ;(enregistres || []).forEach((c) => { parId[c.employe_id] = c })
@@ -293,6 +300,62 @@ function ComptesEmployes() {
     setSaisies({})
     setEnModification({})
     setChargement(false)
+  }
+
+  // Grille de suivi : une case par employé et par semaine, sur les dernières semaines.
+  async function chargerGrille(employesData, noms) {
+    const semaines = []
+    for (let i = SEMAINES_GRILLE - 1; i >= 0; i--) {
+      semaines.push(dateISOlocale(ajouterJours(lundiCourant, -7 * i)))
+    }
+
+    const { data: faits } = await supabase
+      .from('comptes_employes')
+      .select('id, employe_id, semaine_debut, ecart')
+      .eq('boutique_id', boutiqueId)
+      .gte('semaine_debut', semaines[0])
+
+    // Première semaine où un compte a été fait dans cette boutique : avant elle, une semaine
+    // sans compte n'est pas « oubliée » (le suivi n'existait pas encore).
+    const { data: premier } = await supabase
+      .from('comptes_employes')
+      .select('semaine_debut')
+      .eq('boutique_id', boutiqueId)
+      .order('semaine_debut', { ascending: true })
+      .limit(1)
+    const premiereSemaineSuivie = premier && premier.length > 0 ? premier[0].semaine_debut : null
+
+    const parCle = {}
+    ;(faits || []).forEach((c) => { parCle[`${c.employe_id}|${c.semaine_debut}`] = c })
+
+    const idsAvecCompte = new Set((faits || []).map((c) => c.employe_id))
+    const lignes = employesData
+      .filter((e) => e.role === 'employe' || idsAvecCompte.has(e.id))
+      .map((e) => ({
+        id: e.id,
+        nom: noms[e.id] || e.nom || '—',
+        // Semaine d'arrivée de l'employé : avant elle, pas de case à remplir.
+        semaineArrivee: e.created_at ? dateISOlocale(lundiDe(new Date(e.created_at))) : null,
+      }))
+
+    setGrille({ semaines, lignes, parCle, premiereSemaineSuivie })
+  }
+
+  function etatCase(ligne, semaine) {
+    const fait = grille.parCle[`${ligne.id}|${semaine}`]
+    if (fait) return { etat: 'fait', ecart: Number(fait.ecart || 0) }
+    const texteCourant = dateISOlocale(lundiCourant)
+    if (semaine >= texteCourant) return { etat: 'en_cours' }
+    if (ligne.semaineArrivee && semaine < ligne.semaineArrivee) return { etat: 'aucun' }
+    const derniereTerminee = dateISOlocale(ajouterJours(lundiCourant, -7))
+    if (semaine === derniereTerminee) return { etat: 'a_faire' }
+    if (grille.premiereSemaineSuivie && semaine >= grille.premiereSemaineSuivie) return { etat: 'oublie' }
+    return { etat: 'aucun' }
+  }
+
+  function ouvrirSemaine(semaine) {
+    setLundiChoisi(dateDepuisISO(semaine))
+    window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
   useEffect(() => {
@@ -390,6 +453,94 @@ function ComptesEmployes() {
       <p style={{ color: '#6B6357', marginTop: 0 }}>
         Le compte de chaque employé, semaine par semaine (du lundi au dimanche). Il se fait le lundi suivant.
       </p>
+
+      {!tableAbsente && grille && grille.lignes.length > 0 && (
+        <div className="carte" style={styleCarte}>
+          <h2 style={{ margin: '0 0 4px', fontSize: '18px' }}>Suivi des comptes</h2>
+          <p style={{ color: '#6B6357', marginTop: 0, fontSize: '14px' }}>
+            Une case par employé et par semaine. Touchez une case pour ouvrir le compte de cette semaine.
+          </p>
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ borderCollapse: 'collapse', fontSize: '13px', minWidth: '100%' }}>
+              <thead>
+                <tr style={{ backgroundColor: '#EEF2F8', color: '#1F4E78' }}>
+                  <th style={{ textAlign: 'left', padding: '8px', position: 'sticky', left: 0, backgroundColor: '#EEF2F8' }}>Employé</th>
+                  {grille.semaines.map((sem) => (
+                    <th
+                      key={sem}
+                      style={{
+                        padding: '8px 4px',
+                        whiteSpace: 'nowrap',
+                        fontWeight: sem === texteLundi ? 800 : 600,
+                        textDecoration: sem === texteLundi ? 'underline' : 'none',
+                      }}
+                    >
+                      {libelleCourtSemaine(sem)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {grille.lignes.map((ligne) => (
+                  <tr key={ligne.id} style={{ borderBottom: '1px solid #E2DBCF' }}>
+                    <td style={{ padding: '8px', fontWeight: 600, whiteSpace: 'nowrap', position: 'sticky', left: 0, backgroundColor: 'white' }}>{ligne.nom}</td>
+                    {grille.semaines.map((sem) => {
+                      const { etat, ecart } = etatCase(ligne, sem)
+                      const styles = {
+                        fait: { backgroundColor: '#1E7B45', color: 'white', border: '2px solid #1E7B45' },
+                        a_faire: { backgroundColor: 'white', color: '#D9822B', border: '3px solid #D9822B' },
+                        oublie: { backgroundColor: '#FDECEA', color: '#C0392B', border: '2px solid #C0392B' },
+                        en_cours: { backgroundColor: '#F3F1EC', color: '#9A9286', border: '2px solid #E2DBCF' },
+                        aucun: { backgroundColor: 'transparent', color: '#B8B0A3', border: '2px dashed #E2DBCF' },
+                      }[etat]
+                      const symbole = { fait: '✔', a_faire: '', oublie: '!', en_cours: '', aucun: '–' }[etat]
+                      const titre = {
+                        fait: Math.round(ecart) === 0 ? 'Compte fait, aucun écart' : `Compte fait, écart ${ecartTexte(ecart)}`,
+                        a_faire: 'Compte à faire',
+                        oublie: 'Compte pas fait pour cette semaine',
+                        en_cours: 'Semaine en cours',
+                        aucun: 'Pas de compte pour cette semaine',
+                      }[etat]
+                      return (
+                        <td key={sem} style={{ textAlign: 'center', padding: '6px 4px' }}>
+                          <button
+                            onClick={() => ouvrirSemaine(sem)}
+                            title={titre}
+                            aria-label={`${ligne.nom}, semaine ${libelleCourtSemaine(sem)} : ${titre}`}
+                            style={{
+                              ...styles,
+                              width: '32px',
+                              height: '32px',
+                              borderRadius: '6px',
+                              fontWeight: 700,
+                              fontSize: '16px',
+                              cursor: 'pointer',
+                              padding: 0,
+                              position: 'relative',
+                            }}
+                          >
+                            {symbole}
+                            {etat === 'fait' && Math.round(ecart) < 0 && (
+                              <span style={{ position: 'absolute', top: '-5px', right: '-5px', width: '11px', height: '11px', borderRadius: '50%', backgroundColor: '#C0392B', border: '2px solid white' }} />
+                            )}
+                          </button>
+                        </td>
+                      )
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 18px', marginTop: '10px', fontSize: '13px', color: '#6B6357' }}>
+            <span><span style={{ display: 'inline-block', width: '12px', height: '12px', borderRadius: '3px', backgroundColor: '#1E7B45', marginRight: '6px' }} />Compte fait</span>
+            <span><span style={{ display: 'inline-block', width: '12px', height: '12px', borderRadius: '50%', backgroundColor: '#C0392B', marginRight: '6px' }} />Fait, avec un manquant</span>
+            <span><span style={{ display: 'inline-block', width: '10px', height: '10px', border: '2px solid #D9822B', borderRadius: '3px', marginRight: '6px' }} />À faire</span>
+            <span><span style={{ display: 'inline-block', width: '10px', height: '10px', border: '2px solid #C0392B', backgroundColor: '#FDECEA', borderRadius: '3px', marginRight: '6px' }} />Pas fait</span>
+            <span><span style={{ display: 'inline-block', width: '10px', height: '10px', border: '2px solid #E2DBCF', backgroundColor: '#F3F1EC', borderRadius: '3px', marginRight: '6px' }} />Semaine en cours</span>
+          </div>
+        </div>
+      )}
 
       <div className="carte" style={{ ...styleCarte, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
         <button style={styleBoutonSemaine} onClick={() => changerSemaine(-1)} aria-label="Semaine précédente">◀</button>
