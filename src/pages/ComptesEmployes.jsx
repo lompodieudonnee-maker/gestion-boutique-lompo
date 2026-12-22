@@ -103,6 +103,11 @@ function libelleCourtSemaine(texteLundi) {
   return `${lundi.toLocaleDateString('fr-FR', court)} – ${dimanche.toLocaleDateString('fr-FR', court)}`
 }
 
+// Personnel de la boutique : tout compte qui n'est ni le propriétaire ni le super-admin.
+function estPersonnel(employe) {
+  return employe?.role !== 'proprietaire' && employe?.role !== 'superadmin'
+}
+
 function estTableAbsente(error) {
   if (!error) return false
   const texte = `${error.code || ''} ${error.message || ''}`
@@ -273,7 +278,7 @@ function ComptesEmployes() {
     // On affiche les employés simples, plus toute personne (propriétaire compris) qui a vendu
     // ou reçu de l'argent cette semaine.
     const idsAffiches = (employesData || [])
-      .filter((e) => e.role === 'employe' || (parEmploye[e.id] && (parEmploye[e.id].totalVentes > 0 || parEmploye[e.id].versements > 0)))
+      .filter((e) => estPersonnel(e) || (parEmploye[e.id] && (parEmploye[e.id].totalVentes > 0 || parEmploye[e.id].versements > 0)))
       .map((e) => e.id)
 
     const calcules = idsAffiches.map((id) => {
@@ -357,7 +362,7 @@ function ComptesEmployes() {
 
     const idsAvecCompte = new Set((faits || []).map((c) => c.employe_id))
     const lignes = employesData
-      .filter((e) => e.role === 'employe' || idsAvecCompte.has(e.id))
+      .filter((e) => estPersonnel(e) || idsAvecCompte.has(e.id))
       .map((e) => ({
         id: e.id,
         nom: noms[e.id] || e.nom || '—',
@@ -504,6 +509,16 @@ function ComptesEmployes() {
       <p style={{ color: '#6B6357', marginTop: 0 }}>
         Le compte de chaque employé, semaine par semaine (du lundi au dimanche). Il se fait le lundi suivant.
       </p>
+
+      {!tableAbsente && grille && grille.lignes.length === 0 && (
+        <div className="carte" style={styleCarte}>
+          <h2 style={{ margin: '0 0 4px', fontSize: '18px' }}>Suivi des comptes</h2>
+          <p style={{ color: '#6B6357', margin: 0, fontSize: '14px' }}>
+            Aucun employé dans cette boutique pour l'instant. Ajoutez vos employés dans « Gestion Employés » :
+            la grille affichera alors une case par employé et par semaine.
+          </p>
+        </div>
+      )}
 
       {!tableAbsente && grille && grille.lignes.length > 0 && (
         <div className="carte" style={styleCarte}>
@@ -678,7 +693,7 @@ function ComptesEmployes() {
                   <div style={styleLigne}><span>Total des ventes ({enregistre.nombre_ventes} ventes)</span><strong>{fcfa(enregistre.total_ventes)}</strong></div>
                   <div style={styleLigne}><span style={{ color: '#6B6357' }}>Argent attendu</span><strong>{fcfa(enregistre.total_attendu)}</strong></div>
                   <div style={styleLigne}><span style={{ color: '#6B6357' }}>Total remis</span><strong>{fcfa(enregistre.montant_remis)}</strong></div>
-                  {LIGNES_REMISES.filter((l) => Number(enregistre[l.cle] || 0) > 0).map((l) => (
+                  {LIGNES_REMISES.map((l) => (
                     <div key={l.cle} style={{ ...styleLigne, paddingLeft: '16px', color: '#6B6357', fontSize: '14px' }}>
                       <span>dont {l.label}</span><span>{fcfa(enregistre[l.cle])}</span>
                     </div>
