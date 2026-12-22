@@ -286,6 +286,9 @@ function App() {
             </button>
           )}
         </div>
+        <div style={{ padding: '12px 16px', fontSize: '12px', color: '#9A9286' }}>
+          Version du {__VERSION_STOCKIA__}
+        </div>
       </nav>
 
       <div className="app-contenu">
