@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../lib/supabaseClient'
 import { fetchAllRows } from '../lib/fetchAll'
+import { chargerArticlesDesVentes } from '../lib/articlesVentes'
 
 // Historique des ventes d'une journée, affiché en bas de la Caisse.
 // - Une ligne par article vendu (ventes annulées exclues).
@@ -9,9 +10,6 @@ import { fetchAllRows } from '../lib/fetchAll'
 //   jamais la marge, même avec la permission « Voir les finances ».
 // - Un employé sans « Voir les finances » ne voit que ses propres ventes (même règle que le
 //   Tableau de bord).
-
-const TAILLE_LOT_IDS = 150
-const TAILLE_PAGE = 1000
 
 function dateDuJourLocale() {
   const d = new Date()
@@ -24,30 +22,7 @@ function fcfa(valeur) {
   return `${Math.round(Number(valeur || 0)).toLocaleString('fr-FR')} FCFA`
 }
 
-// Lit les articles de toutes les ventes données, par lots d'identifiants et page par page,
-// pour ne perdre aucune ligne même sur une très grosse journée.
-async function chargerArticlesDesVentes(idsVentes) {
-  let tous = []
-  for (let i = 0; i < idsVentes.length; i += TAILLE_LOT_IDS) {
-    const lot = idsVentes.slice(i, i + TAILLE_LOT_IDS)
-    let depart = 0
-    while (true) {
-      const { data, error } = await supabase
-        .from('sale_items')
-        .select('id, sale_id, product_id, nom_produit, quantite, prix_unitaire')
-        .in('sale_id', lot)
-        .order('id', { ascending: true })
-        .range(depart, depart + TAILLE_PAGE - 1)
-      if (error) return { data: tous, error }
-      tous = tous.concat(data || [])
-      if (!data || data.length < TAILLE_PAGE) break
-      depart += TAILLE_PAGE
-    }
-  }
-  return { data: tous, error: null }
-}
-
-function HistoriqueVentesJour({ employe, boutiqueId, version }) {
+function HistoriqueVentesJour({ employe, boutiqueId, version, bascule = null }) {
   const [dateChoisie, setDateChoisie] = useState(dateDuJourLocale())
   const [produitFiltre, setProduitFiltre] = useState('')
   const [chargement, setChargement] = useState(true)
@@ -183,9 +158,12 @@ function HistoriqueVentesJour({ employe, boutiqueId, version }) {
       }}
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginBottom: '14px' }}>
-        <h2 style={{ margin: 0 }}>
-          🧾 Historique des ventes{estEmployeSansFinances ? ' (mes ventes)' : ''}
-        </h2>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+          <h2 style={{ margin: 0 }}>
+            🧾 Historique des ventes{estEmployeSansFinances ? ' (mes ventes)' : ''}
+          </h2>
+          {bascule}
+        </div>
         <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
           <select
             value={produitFiltre}

@@ -5,7 +5,7 @@ import { getBoutiqueId } from '../lib/boutique'
 import { genererRapportVentesPDF } from "../lib/exportRapportPDF"
 import { chargerTousLesMouvementsStock } from '../lib/stockMouvements'
 import { getStatutEssai, LIMITES_ESSAI, messageLimite } from '../lib/essai'
-import HistoriqueVentesJour from './HistoriqueVentesJour'
+import HistoriqueVentes from './HistoriqueVentes'
 
 function Caisse() {
   const employe = JSON.parse(localStorage.getItem('employeConnecte'))
@@ -842,7 +842,7 @@ function Caisse() {
           </button>
         </div>
       </div>
-      <HistoriqueVentesJour employe={employe} boutiqueId={boutiqueId} version={versionHistorique} />
+      <HistoriqueVentes employe={employe} boutiqueId={boutiqueId} nomBoutique={nomBoutique} version={versionHistorique} />
 
       {scannerOuvert && (
   <ScannerProduit
